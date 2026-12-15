@@ -47,10 +47,16 @@ public class WebConfig {
 
     @Bean
     public CorsWebFilter corsWebFilter() {
-        List<String> allowedOrigins = Arrays.stream(allowedOriginsRaw.split(","))
+        List<String> allowedOrigins = new java.util.ArrayList<>(Arrays.stream(allowedOriginsRaw.split(","))
                 .map(String::trim)
                 .filter(StringUtils::hasText)
-                .toList();
+                .toList());
+
+        for (String defaultOrigin : List.of("https://*.vercel.app", "https://*.netlify.app")) {
+            if (!allowedOrigins.contains(defaultOrigin)) {
+                allowedOrigins.add(defaultOrigin);
+            }
+        }
 
         CorsConfiguration corsConfiguration = new CorsConfiguration();
         corsConfiguration.setAllowedOriginPatterns(allowedOrigins);
