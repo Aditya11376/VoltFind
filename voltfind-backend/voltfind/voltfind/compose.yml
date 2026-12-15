@@ -1,0 +1,13 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: voltfind_db
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: voltfind@sept26
+      POSTGRES_DB: voltfind
+    volumes:
+      - //d/DockerData/voltfind:/var/lib/postgresql/data
+    restart: always

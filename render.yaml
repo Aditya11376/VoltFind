@@ -1,0 +1,63 @@
+services:
+  - type: web
+    name: voltfind-stations-service
+    runtime: docker
+    rootDir: voltfind-backend/stations/backend-stations
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8081"
+      - key: DATABASE_HOST
+        sync: false
+      - key: DATABASE_PORT
+        value: "5432"
+      - key: DATABASE_NAME
+        value: neondb
+      - key: DATABASE_USERNAME
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: DATABASE_PARAMS
+        value: ?sslmode=require
+      - key: APP_INTERNAL_SECRET
+        sync: false
+      - key: APP_CLUSTER_PEERS
+        value: ""
+      - key: OPENCHARGEMAP_API_KEY
+        sync: false
+
+  - type: web
+    name: voltfind-api-gateway
+    runtime: docker
+    rootDir: voltfind-backend/voltfind/voltfind
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: CORS_ALLOWED_ORIGINS
+        value: http://localhost:5173,http://localhost:4173,https://*.vercel.app,https://*.netlify.app
+      - key: AUTH_SERVICE_URL
+        value: http://localhost:8079
+      - key: STATIONS_SERVICE_URL
+        fromService:
+          type: web
+          name: voltfind-stations-service
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: CONTACT_US_SERVICE_URL
+        value: https://contactus-service-vw4f.onrender.com
+      - key: CHATBOT_SERVICE_URL
+        value: https://chatbot-service-xkzw.onrender.com
+      - key: AUTH_INTERNAL_SECRET
+        sync: false
+      - key: STATIONS_INTERNAL_SECRET
+        sync: false
+      - key: CONTACT_US_INTERNAL_SECRET
+        sync: false
+      - key: CHATBOT_INTERNAL_SECRET
+        sync: false
