@@ -6,7 +6,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
-import { getUserLocation } from '../utils/Geolocation.jsx'; 
+import { getUserLocation, getGeolocationPermissionState } from '../utils/Geolocation.jsx'; 
 import { getApiEndpoint } from '../utils/apiConfig.js';
 
 // Helper component to fix tile rendering / grey box bugs on load and resize
@@ -342,37 +342,12 @@ export default function Stations() {
     }
   }, [saveStationsToCache]);
 
-  useEffect(() => {
-    let isMounted = true;
+  const [locatingDevice, setLocatingDevice] = useState(false);
+  const [locationHint, setLocationHint] = useState(null);
+  const mountedRef = useRef(true);
 
-    async function initLocationAndStations() {
-      if (!window.isSecureContext) {
-        console.warn(
-          '[location] Not a secure context (need HTTPS or localhost) — ' +
-          'browser GPS will be unavailable, falling back to IP-based location.'
-        );
-      }
-
-      setLoadingProgress("Requesting browser GPS location...");
-
-      const gpsLocation = await getUserLocation();
-
-      if (!isMounted) return;
-
-      if (gpsLocation) {
-        const { latitude, longitude } = gpsLocation;
-        console.log('[location] GPS success:', latitude, longitude);
-        setUserLocation([latitude, longitude]);
-        setMapCenter([latitude, longitude]);
-        setLocationName("Current GPS Location");
-        fetchNearbyStations(latitude, longitude, selectedConnectorRef.current);
-      } else {
-        console.warn('[location] GPS unavailable — falling back to IP-based location.');
-        await fetchIpLocation(isMounted);
-      }
-    }
-
-    async function fetchIpLocation(mounted) {
+  const resolveLocationAndStations = useCallback(async ({ skipIpFallback = false } = {}) => {
+    const fetchIpLocation = async () => {
       setLoadingProgress("GPS unavailable — resolving location by IP...");
       try {
         const url = getApiEndpoint('/location/ip');
@@ -380,7 +355,7 @@ export default function Stations() {
           headers: { 'Accept': 'application/json, */*' }
         });
         if (!response.ok) throw new Error(`IP location request failed: ${response.status}`);
-        
+
         const contentType = response.headers.get('content-type') || '';
         if (!contentType.includes('json')) {
           throw new Error(`Unexpected non-JSON response: ${contentType}`);
@@ -388,34 +363,83 @@ export default function Stations() {
 
         const data = await response.json();
 
-        if (mounted && data && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+        if (mountedRef.current && data && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
           console.log('[location] IP location success:', data.latitude, data.longitude, data.city);
           setUserLocation([data.latitude, data.longitude]);
           setMapCenter([data.latitude, data.longitude]);
+          setMapBounds(null);
           setLocationName(`${data.city || 'Your City'}, ${data.countryCode || ''}`.trim());
           fetchNearbyStations(data.latitude, data.longitude, selectedConnectorRef.current);
-        } else {
-          fallbackToDefault(mounted);
+          return;
         }
       } catch (err) {
         console.warn('[location] IP location failed:', err.message);
-        fallbackToDefault(mounted);
       }
-    }
 
-    function fallbackToDefault(mounted) {
-      if (mounted) {
+      if (mountedRef.current) {
         console.warn('[location] Falling back to default location (New Delhi)');
         setUserLocation([28.6139, 77.2090]);
         setMapCenter([28.6139, 77.2090]);
+        setMapBounds(null);
         setLocationName("New Delhi (Default)");
         fetchNearbyStations(28.6139, 77.2090, selectedConnectorRef.current);
       }
+    };
+
+    if (!window.isSecureContext) {
+      console.warn(
+        '[location] Not a secure context (need HTTPS or localhost) — ' +
+        'browser GPS will be unavailable, falling back to IP-based location.'
+      );
     }
 
-    initLocationAndStations();
-    return () => { isMounted = false; };
+    setLocatingDevice(true);
+    setLocationHint(null);
+    setLoadingProgress("Requesting device GPS location...");
+
+    const permState = await getGeolocationPermissionState();
+    const gpsLocation = await getUserLocation(10000);
+
+    if (!mountedRef.current) return;
+    setLocatingDevice(false);
+
+    if (gpsLocation) {
+      const { latitude, longitude } = gpsLocation;
+      console.log('[location] Device location success:', latitude, longitude);
+      setLocationHint(null);
+      setUserLocation([latitude, longitude]);
+      setMapCenter([latitude, longitude]);
+      setMapBounds(null);
+      setLocationName("Current Device Location");
+      fetchNearbyStations(latitude, longitude, selectedConnectorRef.current);
+      return;
+    }
+
+    if (permState === 'denied') {
+      setLocationHint("Location permission is blocked in your browser. Allow Location access in the address bar site settings, then click Use Device Location.");
+    } else {
+      setLocationHint("Could not read device GPS/Wi-Fi location. Showing approximate city instead.");
+    }
+
+    if (!skipIpFallback) {
+      await fetchIpLocation();
+    }
   }, [fetchNearbyStations]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const initTimer = setTimeout(() => {
+      resolveLocationAndStations();
+    }, 0);
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(initTimer);
+    };
+  }, [resolveLocationAndStations]);
+
+  const handleUseDeviceLocation = () => {
+    resolveLocationAndStations({ skipIpFallback: false });
+  };
 
   const handleConnectorChange = (newConnector) => {
     setSelectedConnector(newConnector);
@@ -651,6 +675,14 @@ export default function Stations() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={handleUseDeviceLocation}
+                disabled={locatingDevice || loading}
+                className="px-4 py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-xl text-black transition cursor-pointer flex items-center gap-2 text-xs font-bold shadow-lg"
+              >
+                <Navigation className={`w-4 h-4 ${locatingDevice ? 'animate-pulse' : ''}`} />
+                {locatingDevice ? 'Locating Device...' : 'Use Device Location'}
+              </button>
               <button 
                 onClick={handleManualRefresh}
                 disabled={loading}
@@ -660,6 +692,13 @@ export default function Stations() {
               </button>
             </div>
           </div>
+
+          {locationHint && (
+            <div className="mb-4 px-4 py-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+              <span>{locationHint}</span>
+            </div>
+          )}
 
           <div className="w-full h-96 bg-[#121212] border border-neutral-800 rounded-3xl overflow-hidden mb-8 shadow-2xl relative z-0 voltfind-dark-tiles">
             <div className="absolute top-4 right-4 z-[400] bg-[#0a0a0a]/90 backdrop-blur-md px-4 py-2 border border-neutral-800 rounded-xl text-xs font-bold flex items-center gap-2 text-white shadow-lg">

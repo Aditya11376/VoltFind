@@ -1,12 +1,17 @@
 /**
- * Gets user's current GPS location coordinates if permitted by browser.
- * Includes a hard timeout guard so denied/ignored prompts never hang the UI.
- * @param {number} [timeoutMs=5000]
+ * Gets the device's current location coordinates via the browser Geolocation API.
+ * Tries high-accuracy GPS first, then falls back to standard OS/Wi-Fi accuracy
+ * (which resolves reliably on laptops/desktops where GPS hardware is absent).
+ *
+ * @param {number} [timeoutMs=8000]
  * @returns {Promise<{latitude: number, longitude: number} | null>}
  */
-export function getUserLocation(timeoutMs = 5000) {
+export function getUserLocation(timeoutMs = 8000) {
   return new Promise((resolve) => {
     let settled = false;
+    const highAccuracyTimeout = Math.max(2000, Math.round(timeoutMs * 0.55));
+    const standardAccuracyTimeout = Math.max(3000, timeoutMs);
+
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -17,7 +22,7 @@ export function getUserLocation(timeoutMs = 5000) {
     const hardTimer = setTimeout(() => {
       console.warn('Geolocation timed out before resolving.');
       finish(null);
-    }, timeoutMs + 500);
+    }, highAccuracyTimeout + standardAccuracyTimeout + 1000);
 
     try {
       if (typeof window === 'undefined' || !navigator?.geolocation) {
@@ -25,25 +30,52 @@ export function getUserLocation(timeoutMs = 5000) {
         return;
       }
 
-      const requestPosition = () => {
+      const handleSuccess = (pos) => {
+        const lat = pos?.coords?.latitude;
+        const lon = pos?.coords?.longitude;
+        if (
+          typeof lat === 'number' &&
+          Number.isFinite(lat) &&
+          typeof lon === 'number' &&
+          Number.isFinite(lon)
+        ) {
+          finish({
+            latitude: parseFloat(lat.toFixed(6)),
+            longitude: parseFloat(lon.toFixed(6))
+          });
+        } else {
+          finish(null);
+        }
+      };
+
+      const requestStandardAccuracy = () => {
         navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const lat = pos?.coords?.latitude;
-            const lon = pos?.coords?.longitude;
-            if (typeof lat === 'number' && Number.isFinite(lat) && typeof lon === 'number' && Number.isFinite(lon)) {
-              finish({
-                latitude: parseFloat(lat.toFixed(6)),
-                longitude: parseFloat(lon.toFixed(6))
-              });
-            } else {
-              finish(null);
-            }
-          },
+          handleSuccess,
           (err) => {
-            console.warn('Geolocation not granted or unavailable:', err?.message || err);
+            console.warn('Standard-accuracy geolocation unavailable:', err?.message || err);
             finish(null);
           },
-          { timeout: timeoutMs, enableHighAccuracy: true, maximumAge: 60000 }
+          { timeout: standardAccuracyTimeout, enableHighAccuracy: false, maximumAge: 300000 }
+        );
+      };
+
+      const requestPosition = () => {
+        navigator.geolocation.getCurrentPosition(
+          handleSuccess,
+          (err) => {
+            // err.code === 1 means PERMISSION_DENIED — don't retry
+            if (err?.code === 1) {
+              console.warn('Geolocation permission denied by user.');
+              finish(null);
+              return;
+            }
+            console.warn(
+              'High-accuracy geolocation failed/timed out, retrying with OS/Wi-Fi location:',
+              err?.message || err
+            );
+            requestStandardAccuracy();
+          },
+          { timeout: highAccuracyTimeout, enableHighAccuracy: true, maximumAge: 60000 }
         );
       };
 
@@ -67,6 +99,18 @@ export function getUserLocation(timeoutMs = 5000) {
       finish(null);
     }
   });
+}
+
+export async function getGeolocationPermissionState() {
+  try {
+    if (typeof window === 'undefined' || !navigator?.permissions?.query) {
+      return 'unknown';
+    }
+    const status = await navigator.permissions.query({ name: 'geolocation' });
+    return status.state;
+  } catch {
+    return 'unknown';
+  }
 }
 
 export default getUserLocation;
