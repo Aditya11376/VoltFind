@@ -11,6 +11,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsWebFilter;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
@@ -97,6 +98,40 @@ public class WebConfig {
         if ("https".equalsIgnoreCase(targetUri.getScheme()) && StringUtils.hasText(targetUri.getAuthority())) {
             spec.setRequestHeader("Host", targetUri.getAuthority());
         }
+        spec.filter((exchange, chain) -> {
+            String clientIp = extractClientIp(exchange.getRequest());
+            if (StringUtils.hasText(clientIp)) {
+                var mutatedRequest = exchange.getRequest().mutate()
+                        .header("X-Voltfind-Client-Ip", clientIp)
+                        .build();
+                return chain.filter(exchange.mutate().request(mutatedRequest).build());
+            }
+            return chain.filter(exchange);
+        });
         return spec;
+    }
+
+    private String extractClientIp(org.springframework.http.server.reactive.ServerHttpRequest request) {
+        List<String> headerCandidates = List.of(
+                "X-Nf-Client-Connection-Ip",
+                "X-Vercel-Forwarded-For",
+                "CF-Connecting-IP",
+                "True-Client-IP",
+                "X-Real-IP",
+                "X-Forwarded-For"
+        );
+        for (String headerName : headerCandidates) {
+            String val = request.getHeaders().getFirst(headerName);
+            if (StringUtils.hasText(val)) {
+                String first = val.split(",")[0].trim();
+                if (StringUtils.hasText(first)) {
+                    return first;
+                }
+            }
+        }
+        InetSocketAddress remoteAddress = request.getRemoteAddress();
+        return (remoteAddress != null && remoteAddress.getAddress() != null)
+                ? remoteAddress.getAddress().getHostAddress()
+                : null;
     }
 }

@@ -12,10 +12,22 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/location")
 @RequiredArgsConstructor
 public class LocationController {
+
+    private static final List<String> CLIENT_IP_HEADERS = List.of(
+            "X-Voltfind-Client-Ip",
+            "X-Nf-Client-Connection-Ip",
+            "X-Vercel-Forwarded-For",
+            "CF-Connecting-IP",
+            "True-Client-IP",
+            "X-Real-IP",
+            "X-Forwarded-For"
+    );
 
     private final ILocationService locationService;
     private final InternalSecretValidator secretValidator;
@@ -30,9 +42,14 @@ public class LocationController {
     }
 
     private String extractClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(xff)) {
-            return xff.split(",")[0].trim();
+        for (String header : CLIENT_IP_HEADERS) {
+            String value = request.getHeader(header);
+            if (StringUtils.hasText(value)) {
+                String first = value.split(",")[0].trim();
+                if (StringUtils.hasText(first)) {
+                    return first;
+                }
+            }
         }
         return request.getRemoteAddr();
     }

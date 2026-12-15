@@ -75,10 +75,12 @@ class StationControllerTest {
 
     @Test
     void ipLocationReturnsCoordinates() throws Exception {
-        when(locationService.resolveLocationByIp(any()))
+        when(locationService.resolveLocationByIp("203.0.113.10"))
                 .thenReturn(new IpLocationDto(28.6139, 77.2090, "New Delhi", "IN"));
 
-        mockMvc.perform(get("/api/location/ip"))
+        mockMvc.perform(get("/api/location/ip")
+                        .header("X-Voltfind-Client-Ip", "203.0.113.10")
+                        .header("X-Forwarded-For", "198.51.100.2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.city").value("New Delhi"))
                 .andExpect(jsonPath("$.countryCode").value("IN"));

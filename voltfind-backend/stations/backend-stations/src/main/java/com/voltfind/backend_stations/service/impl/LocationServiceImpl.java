@@ -30,17 +30,13 @@ public class LocationServiceImpl implements ILocationService {
     @Override
     @Cacheable(cacheNames = AppConfig.CACHE_IP_LOCATION, key = "#clientIp != null ? #clientIp : 'default'")
     public IpLocationDto resolveLocationByIp(String clientIp) {
+        if (isPrivateOrInternalIp(clientIp)) {
+            log.debug("Private/internal IP '{}', using India default center", clientIp);
+            return INDIA_FALLBACK;
+        }
         try {
             String base = ipLocationBaseUrl.replaceAll("/+$", "");
-            boolean isPrivate = !StringUtils.hasText(clientIp)
-                    || "127.0.0.1".equals(clientIp)
-                    || "0:0:0:0:0:0:0:1".equals(clientIp)
-                    || "::1".equals(clientIp)
-                    || clientIp.startsWith("192.168.")
-                    || clientIp.startsWith("10.")
-                    || clientIp.startsWith("172.16.");
-
-            String uri = isPrivate ? (base + "/json/") : (base + "/" + clientIp + "/json/");
+            String uri = base + "/" + clientIp.trim() + "/json/";
 
             Map<String, Object> body = restClient.get()
                     .uri(uri)
@@ -51,17 +47,59 @@ public class LocationServiceImpl implements ILocationService {
                 Double lat = toDouble(body.get("latitude"));
                 Double lon = toDouble(body.get("longitude"));
                 if (lat != null && lon != null) {
-                    String city = body.get("city") != null ? String.valueOf(body.get("city")) : "New Delhi";
                     String countryCode = body.get("country_code") != null
                             ? String.valueOf(body.get("country_code"))
                             : (body.get("countryCode") != null ? String.valueOf(body.get("countryCode")) : "IN");
-                    return new IpLocationDto(lat, lon, city, countryCode);
+                    // Dataset is India-only: prevent cloud proxy/datacenter IPs (e.g. Render SG) from moving the map outside India
+                    if (!"IN".equalsIgnoreCase(countryCode.trim())) {
+                        log.info("Resolved IP '{}' outside India ({}), falling back to New Delhi, IN", clientIp, countryCode);
+                        return INDIA_FALLBACK;
+                    }
+                    String city = body.get("city") != null ? String.valueOf(body.get("city")) : "New Delhi";
+                    return new IpLocationDto(lat, lon, city, "IN");
                 }
             }
         } catch (Exception ex) {
             log.warn("IP geolocation lookup failed for {}: {}", clientIp, ex.getMessage());
         }
         return INDIA_FALLBACK;
+    }
+
+    private boolean isPrivateOrInternalIp(String ip) {
+        if (!StringUtils.hasText(ip)) {
+            return true;
+        }
+        String trimmed = ip.trim().toLowerCase();
+        if ("127.0.0.1".equals(trimmed)
+                || "0:0:0:0:0:0:0:1".equals(trimmed)
+                || "::1".equals(trimmed)
+                || trimmed.startsWith("192.168.")
+                || trimmed.startsWith("10.")
+                || trimmed.startsWith("127.")
+                || trimmed.startsWith("fe80:")
+                || trimmed.startsWith("fc")
+                || trimmed.startsWith("fd")) {
+            return true;
+        }
+        if (trimmed.startsWith("172.")) {
+            String[] parts = trimmed.split("\\.");
+            if (parts.length >= 2) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    if (second >= 16 && second <= 31) return true;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        if (trimmed.startsWith("100.")) {
+            String[] parts = trimmed.split("\\.");
+            if (parts.length >= 2) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    if (second >= 64 && second <= 127) return true;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return false;
     }
 
     private Double toDouble(Object val) {
