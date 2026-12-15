@@ -12,7 +12,7 @@ services:
       - key: AUTH_SERVICE_URL
         value: http://localhost:8079
       - key: STATIONS_SERVICE_URL
-        sync: false
+        value: https://voltfind.onrender.com
       - key: CONTACT_US_SERVICE_URL
         value: https://contactus-service-vw4f.onrender.com
       - key: CHATBOT_SERVICE_URL

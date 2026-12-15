@@ -18,7 +18,7 @@ import java.util.List;
 @Configuration
 public class WebConfig {
 
-    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:4173}")
+    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:4173,https://*.vercel.app,https://*.netlify.app}")
     private String allowedOriginsRaw;
 
     @Value("${services.auth.url:http://localhost:8079}")
@@ -27,7 +27,7 @@ public class WebConfig {
     @Value("${services.auth.internal-secret:}")
     private String authInternalSecret;
 
-    @Value("${services.stations.url:http://localhost:8081}")
+    @Value("${services.stations.url:https://voltfind.onrender.com}")
     private String stationsServiceUrl;
 
     @Value("${services.stations.internal-secret:}")
